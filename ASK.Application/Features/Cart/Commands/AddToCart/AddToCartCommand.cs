@@ -10,7 +10,7 @@ using DomainCart = ASK.Domain.Entities.Cart;
 
 namespace ASK.Application.Features.Cart.Commands.AddToCart;
 
-public record AddToCartCommand(int UserId, int ProductId, int Quantity) : IRequest<CartDto>;
+public record AddToCartCommand(int UserId, int ProductId, int? ProductVariantId, int Quantity) : IRequest<CartDto>;
 
 public class AddToCartCommandHandler(IUnitOfWork unitOfWork)
     : IRequestHandler<AddToCartCommand, CartDto>
@@ -23,8 +23,28 @@ public class AddToCartCommandHandler(IUnitOfWork unitOfWork)
         if (product.Status != 1)
             throw new AppValidationException($"'{product.Name}' ürünü aktif değil.");
 
-        if (product.Stock < request.Quantity)
-            throw new AppValidationException($"Yeterli stok yok. Mevcut: {product.Stock}");
+        ProductVariant? variant = null;
+        var hasActiveVariants = product.HasVariants || product.Variants.Any(v => v.Status == 1);
+
+        if (request.ProductVariantId.HasValue)
+        {
+            variant = product.Variants.FirstOrDefault(v => v.Id == request.ProductVariantId.Value)
+                ?? throw new NotFoundException(nameof(ProductVariant), request.ProductVariantId.Value);
+
+            if (variant.Status != 1)
+                throw new AppValidationException($"'{product.Name} ({variant.VariantValue})' varyantı aktif değil.");
+
+            if (variant.Stock < request.Quantity)
+                throw new AppValidationException($"'{variant.VariantValue}' için yeterli stok yok. Mevcut: {variant.Stock}");
+        }
+        else
+        {
+            if (hasActiveVariants)
+                throw new AppValidationException($"'{product.Name}' için lütfen önce bir ölçü/varyant seçiniz.");
+
+            if (product.Stock < request.Quantity)
+                throw new AppValidationException($"Yeterli stok yok. Mevcut: {product.Stock}");
+        }
 
         var cart = await unitOfWork.Carts.GetByUserIdWithItemsAsync(request.UserId, cancellationToken);
 
@@ -36,12 +56,18 @@ public class AddToCartCommandHandler(IUnitOfWork unitOfWork)
             cart = await unitOfWork.Carts.GetByUserIdWithItemsAsync(request.UserId, cancellationToken)!;
         }
 
-        var existingItem = cart!.CartItems.FirstOrDefault(ci => ci.ProductId == request.ProductId);
+        var existingItem = cart!.CartItems.FirstOrDefault(ci =>
+            ci.ProductId == request.ProductId &&
+            ci.ProductVariantId == request.ProductVariantId);
 
         if (existingItem is not null)
         {
-            // Var olan kalemi güncelle
-            existingItem.Quantity += request.Quantity;
+            var newTotalQty = existingItem.Quantity + request.Quantity;
+            var availableStock = variant is not null ? variant.Stock : product.Stock;
+            if (newTotalQty > availableStock)
+                throw new AppValidationException($"Sepetteki miktar ile birlikte yeterli stok yok. Mevcut stok: {availableStock}");
+
+            existingItem.Quantity = newTotalQty;
             existingItem.UpdatedAt = DateTime.UtcNow;
         }
         else
@@ -50,6 +76,7 @@ public class AddToCartCommandHandler(IUnitOfWork unitOfWork)
             {
                 CartId = cart.Id,
                 ProductId = request.ProductId,
+                ProductVariantId = request.ProductVariantId,
                 Quantity = request.Quantity
             });
         }

@@ -42,7 +42,10 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         var currentUserId = currentUser.UserId ?? 0;
         var isSuperAdmin = currentUser.Role == "SuperAdmin";
 
-        var totalProducts  = await db.Products.CountAsync(ct);
+        var totalProducts  = await db.Products.CountAsync(p => p.Status == 1, ct);
+        var totalVariants  = await db.ProductVariants.CountAsync(v => v.Status == 1 && v.Product.Status == 1, ct);
+        var singleProducts = await db.Products.CountAsync(p => p.Status == 1 && !p.HasVariants, ct);
+        var totalSkus      = singleProducts + totalVariants;
         
         var usersQuery = db.Users.AsQueryable();
         var ordersQuery = db.Orders.AsQueryable();
@@ -75,15 +78,35 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
             })
             .ToListAsync(ct);
             
-        var lowStock = await db.Products
-            .Where(p => p.Stock < 10)
+        var lowStockSingle = await db.Products
+            .Where(p => p.Status == 1 && !p.HasVariants && p.Stock < 10)
             .OrderBy(p => p.Stock)
-            .Take(5)
-            .Select(p => new { p.Id, p.Name, p.Code, p.Stock })
+            .Take(10)
+            .Select(p => new { p.Id, p.Name, p.Code, p.Stock, IsVariant = false })
             .ToListAsync(ct);
 
+        var lowStockVariants = await db.ProductVariants
+            .Include(v => v.Product)
+            .Where(v => v.Status == 1 && v.Product.Status == 1 && v.Stock < 10)
+            .OrderBy(v => v.Stock)
+            .Take(10)
+            .Select(v => new {
+                Id = v.ProductId,
+                Name = v.Product.Name + " (" + v.VariantValue + ")",
+                v.Code,
+                v.Stock,
+                IsVariant = true
+            })
+            .ToListAsync(ct);
+
+        var lowStock = lowStockSingle
+            .Concat(lowStockVariants)
+            .OrderBy(x => x.Stock)
+            .Take(10)
+            .ToList();
+
         return Ok(new { success = true, data = new {
-            totalProducts, totalUsers, totalOrders, pendingOrders, pendingReturnRequests,
+            totalProducts, totalVariants, totalSkus, totalUsers, totalOrders, pendingOrders, pendingReturnRequests,
             totalRevenue, totalPayments, recentOrders, lowStock
         }});
     }
@@ -101,7 +124,7 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
     {
         limit = Math.Clamp(limit, 1, 100);
         var result = await mediator.Send(
-            new GetProductsQuery(categoryId, brandId, isNew, isFeatured, isDealOfTheDay, null, search, page, limit, ActiveOnly: false), ct);
+            new GetProductsQuery(categoryId, brandId, isNew, isFeatured, isDealOfTheDay, null, search, page, limit, ActiveOnly: false, SkipUserDiscounts: true), ct);
         return Ok(result);
     }
 
@@ -126,6 +149,113 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         return Ok(new { success = true, message = "Ürün silindi." });
     }
 
+    // ─── PRODUCT VARIANTS CRUD ──────────────────────────────────
+
+    [HttpPost("products/{productId:int}/variants")]
+    public async Task<IActionResult> CreateProductVariant(int productId, [FromBody] AdminProductVariantDto dto, CancellationToken ct)
+    {
+        var product = await db.Products.Include(p => p.Variants).FirstOrDefaultAsync(p => p.Id == productId, ct);
+        if (product is null) return NotFound(new { success = false, message = "Ürün bulunamadı." });
+
+        var nextOrder = dto.DisplayOrder > 0
+            ? dto.DisplayOrder
+            : (product.Variants.Count > 0 ? product.Variants.Max(v => v.DisplayOrder) + 1 : 1);
+
+        var variant = new ProductVariant
+        {
+            ProductId = productId,
+            Code = dto.Code.Trim(),
+            IntegrationCode = dto.IntegrationCode,
+            Barcode = dto.Barcode,
+            VariantName = string.IsNullOrWhiteSpace(dto.VariantName) ? "Ölçü" : dto.VariantName.Trim(),
+            VariantValue = dto.VariantValue.Trim(),
+            Price = dto.Price,
+            DiscountedPrice = dto.DiscountedPrice > 0 ? dto.DiscountedPrice : dto.Price,
+            Discount = dto.Discount,
+            TaxRate = dto.TaxRate > 0 ? dto.TaxRate : product.TaxRate,
+            Stock = Math.Max(0, dto.Stock),
+            Currency = string.IsNullOrWhiteSpace(dto.Currency) ? product.Currency : dto.Currency.ToUpper(),
+            DisplayOrder = nextOrder,
+            Status = dto.Status,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow
+        };
+
+        db.ProductVariants.Add(variant);
+        await db.SaveChangesAsync(ct);
+        await SyncParentProductFromVariantsAsync(productId, ct);
+
+        return StatusCode(201, new { success = true, data = new ProductVariantDto(
+            variant.Id, variant.ProductId, variant.Code, variant.IntegrationCode, variant.Barcode,
+            variant.VariantName, variant.VariantValue, variant.Stock, variant.Price, variant.DiscountedPrice,
+            variant.Discount, variant.TaxRate, variant.Currency, variant.Status, variant.DisplayOrder
+        )});
+    }
+
+    [HttpPut("products/variants/{variantId:int}")]
+    public async Task<IActionResult> UpdateProductVariant(int variantId, [FromBody] AdminProductVariantDto dto, CancellationToken ct)
+    {
+        var variant = await db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
+        if (variant is null) return NotFound(new { success = false, message = "Varyant bulunamadı." });
+
+        variant.Code = dto.Code.Trim();
+        variant.IntegrationCode = dto.IntegrationCode;
+        variant.Barcode = dto.Barcode;
+        variant.VariantName = string.IsNullOrWhiteSpace(dto.VariantName) ? "Ölçü" : dto.VariantName.Trim();
+        variant.VariantValue = dto.VariantValue.Trim();
+        variant.Price = dto.Price;
+        variant.DiscountedPrice = dto.DiscountedPrice > 0 ? dto.DiscountedPrice : dto.Price;
+        variant.Discount = dto.Discount;
+        variant.TaxRate = dto.TaxRate > 0 ? dto.TaxRate : variant.TaxRate;
+        variant.Stock = Math.Max(0, dto.Stock);
+        variant.Currency = string.IsNullOrWhiteSpace(dto.Currency) ? variant.Currency : dto.Currency.ToUpper();
+        variant.DisplayOrder = dto.DisplayOrder;
+        variant.Status = dto.Status;
+        variant.UpdatedAt = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+        await SyncParentProductFromVariantsAsync(variant.ProductId, ct);
+
+        return Ok(new { success = true, data = new ProductVariantDto(
+            variant.Id, variant.ProductId, variant.Code, variant.IntegrationCode, variant.Barcode,
+            variant.VariantName, variant.VariantValue, variant.Stock, variant.Price, variant.DiscountedPrice,
+            variant.Discount, variant.TaxRate, variant.Currency, variant.Status, variant.DisplayOrder
+        )});
+    }
+
+    [HttpDelete("products/variants/{variantId:int}")]
+    public async Task<IActionResult> DeleteProductVariant(int variantId, CancellationToken ct)
+    {
+        var variant = await db.ProductVariants.FirstOrDefaultAsync(v => v.Id == variantId, ct);
+        if (variant is null) return NotFound(new { success = false, message = "Varyant bulunamadı." });
+
+        var productId = variant.ProductId;
+        db.ProductVariants.Remove(variant);
+        await db.SaveChangesAsync(ct);
+        await SyncParentProductFromVariantsAsync(productId, ct);
+
+        return Ok(new { success = true, message = "Varyant silindi." });
+    }
+
+    private async Task SyncParentProductFromVariantsAsync(int productId, CancellationToken ct)
+    {
+        var product = await db.Products.Include(p => p.Variants).FirstOrDefaultAsync(p => p.Id == productId, ct);
+        if (product is null) return;
+
+        var activeVariants = product.Variants.Where(v => v.Status == 1).ToList();
+        product.HasVariants = activeVariants.Count > 0;
+
+        if (activeVariants.Count > 0)
+        {
+            product.Price = activeVariants.Min(v => v.Price);
+            product.DiscountedPrice = activeVariants.Min(v => v.DiscountedPrice > 0 ? v.DiscountedPrice : v.Price);
+            product.Stock = activeVariants.Sum(v => v.Stock);
+        }
+
+        product.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+    }
+
     [HttpPost("products/bulk-update")]
     public async Task<IActionResult> BulkUpdateProducts([FromBody] BulkUpdateProductsDto dto, CancellationToken ct)
     {
@@ -135,11 +265,26 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
             return Forbid("Bu işlemi yalnızca SuperAdmin gerçekleştirebilir.");
         }
 
-        var query = db.Products.AsQueryable();
+        var query = db.Products.Include(p => p.Variants).AsQueryable();
 
         if (dto.CategoryId.HasValue)
         {
-            query = query.Where(p => p.CategoryId == dto.CategoryId.Value);
+            var allCategories = await db.Categories
+                .Select(c => new { c.Id, c.ParentCategoryId })
+                .ToListAsync(ct);
+
+            var categoryIds = new List<int> { dto.CategoryId.Value };
+            for (int i = 0; i < categoryIds.Count; i++)
+            {
+                var currentId = categoryIds[i];
+                foreach (var childId in allCategories.Where(c => c.ParentCategoryId == currentId).Select(c => c.Id))
+                {
+                    if (!categoryIds.Contains(childId))
+                        categoryIds.Add(childId);
+                }
+            }
+
+            query = query.Where(p => categoryIds.Contains(p.CategoryId));
         }
 
         if (dto.BrandId.HasValue)
@@ -153,31 +298,46 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
             return Ok(new { success = true, message = "Güncellenecek ürün bulunamadı.", count = 0 });
         }
 
+        var actionType = dto.ActionType.ToLowerInvariant();
+        var valueType = dto.ValueType.ToLowerInvariant();
+
         foreach (var p in products)
         {
-            switch (dto.ActionType.ToLower())
+            switch (actionType)
             {
                 case "price":
-                    if (dto.ValueType.ToLower() == "percentage")
+                    if (valueType == "percentage")
                     {
                         p.Price = Math.Round(p.Price * (1 + dto.Value / 100), 2);
                         if (p.DiscountedPrice > 0)
-                        {
                             p.DiscountedPrice = Math.Round(p.DiscountedPrice * (1 + dto.Value / 100), 2);
+
+                        foreach (var v in p.Variants)
+                        {
+                            v.Price = Math.Round(v.Price * (1 + dto.Value / 100), 2);
+                            if (v.DiscountedPrice > 0)
+                                v.DiscountedPrice = Math.Round(v.DiscountedPrice * (1 + dto.Value / 100), 2);
+                            v.UpdatedAt = DateTime.UtcNow;
                         }
                     }
                     else // fixed
                     {
                         p.Price = Math.Max(0, Math.Round(p.Price + dto.Value, 2));
                         if (p.DiscountedPrice > 0)
-                        {
                             p.DiscountedPrice = Math.Max(0, Math.Round(p.DiscountedPrice + dto.Value, 2));
+
+                        foreach (var v in p.Variants)
+                        {
+                            v.Price = Math.Max(0, Math.Round(v.Price + dto.Value, 2));
+                            if (v.DiscountedPrice > 0)
+                                v.DiscountedPrice = Math.Max(0, Math.Round(v.DiscountedPrice + dto.Value, 2));
+                            v.UpdatedAt = DateTime.UtcNow;
                         }
                     }
                     break;
 
                 case "discount":
-                    if (dto.ValueType.ToLower() == "percentage")
+                    if (valueType == "percentage")
                     {
                         p.Discount = Math.Clamp(Math.Round(p.Discount * (1 + dto.Value / 100), 2), 0, 100);
                     }
@@ -185,41 +345,73 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
                     {
                         p.Discount = Math.Clamp(Math.Round(dto.Value, 2), 0, 100);
                     }
-                    if (p.Discount > 0)
+                    p.DiscountedPrice = p.Discount > 0 ? Math.Round(p.Price * (1 - p.Discount / 100), 2) : 0;
+
+                    foreach (var v in p.Variants)
                     {
-                        p.DiscountedPrice = Math.Round(p.Price * (1 - p.Discount / 100), 2);
-                    }
-                    else
-                    {
-                        p.DiscountedPrice = 0;
+                        v.Discount = valueType == "percentage"
+                            ? Math.Clamp(Math.Round(v.Discount * (1 + dto.Value / 100), 2), 0, 100)
+                            : Math.Clamp(Math.Round(dto.Value, 2), 0, 100);
+                        v.DiscountedPrice = v.Discount > 0 ? Math.Round(v.Price * (1 - v.Discount / 100), 2) : v.Price;
+                        v.UpdatedAt = DateTime.UtcNow;
                     }
                     break;
 
                 case "stock":
-                    if (dto.ValueType.ToLower() == "add")
+                    if (p.Variants.Count > 0)
                     {
-                        p.Stock = Math.Max(0, p.Stock + (int)dto.Value);
+                        foreach (var v in p.Variants)
+                        {
+                            v.Stock = valueType == "add"
+                                ? Math.Max(0, v.Stock + (int)dto.Value)
+                                : Math.Max(0, (int)dto.Value);
+                            v.UpdatedAt = DateTime.UtcNow;
+                        }
+                        p.Stock = p.Variants.Where(v => v.Status == 1).Sum(v => v.Stock);
                     }
-                    else // set
+                    else
                     {
-                        p.Stock = Math.Max(0, (int)dto.Value);
+                        p.Stock = valueType == "add"
+                            ? Math.Max(0, p.Stock + (int)dto.Value)
+                            : Math.Max(0, (int)dto.Value);
                     }
                     break;
 
                 case "status":
                     if (dto.StatusValue.HasValue)
                     {
-                        p.Status = dto.StatusValue.Value ? 1 : 0;
+                        var st = dto.StatusValue.Value ? 1 : 0;
+                        p.Status = st;
+                        foreach (var v in p.Variants)
+                        {
+                            v.Status = st;
+                            v.UpdatedAt = DateTime.UtcNow;
+                        }
                     }
                     break;
 
                 case "currency":
                     if (!string.IsNullOrWhiteSpace(dto.Currency))
                     {
-                        p.Currency = dto.Currency.ToUpper();
+                        var cur = dto.Currency.ToUpperInvariant();
+                        p.Currency = cur;
+                        foreach (var v in p.Variants)
+                        {
+                            v.Currency = cur;
+                            v.UpdatedAt = DateTime.UtcNow;
+                        }
                     }
                     break;
             }
+
+            // Varyantlı ürünlerde ana ürün özet fiyatını en düşük aktif varyanttan senkronize et
+            var activeVariants = p.Variants.Where(v => v.Status == 1).ToList();
+            if (activeVariants.Count > 0 && (dto.ActionType.Equals("price", StringComparison.OrdinalIgnoreCase) || dto.ActionType.Equals("discount", StringComparison.OrdinalIgnoreCase)))
+            {
+                p.Price = activeVariants.Min(v => v.Price);
+                p.DiscountedPrice = activeVariants.Min(v => v.DiscountedPrice > 0 ? v.DiscountedPrice : v.Price);
+            }
+            p.UpdatedAt = DateTime.UtcNow;
         }
 
         await db.SaveChangesAsync(ct);
@@ -321,6 +513,7 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         var isSuperAdmin = currentUser.Role == "SuperAdmin";
 
         var query = db.Users
+            .Include(u => u.Orders)
             .Include(u => u.CategoryDiscounts)
                 .ThenInclude(cd => cd.Category)
             .Where(u => u.Id == id);
@@ -505,7 +698,9 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
                 o.OrderNumber.Contains(search) ||
                 o.User.Email.Contains(search) ||
                 o.User.FirstName.Contains(search) ||
-                o.User.LastName.Contains(search));
+                o.User.LastName.Contains(search) ||
+                (o.User.Company != null && o.User.Company.Contains(search)) ||
+                o.OrderItems.Any(i => i.ProductName.Contains(search) || (i.ProductCode != null && i.ProductCode.Contains(search))));
 
         var total = await query.CountAsync(ct);
         var orders = await query
@@ -520,7 +715,7 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
             CustomerName = o.User != null ? o.User.FirstName + " " + o.User.LastName : "Müşteri",
             CustomerEmail = o.User != null ? o.User.Email : "",
             Items = o.OrderItems.Select(i => new {
-                i.Id, i.ProductId, i.ProductName, i.Quantity, i.UnitPrice,
+                i.Id, i.ProductId, i.ProductVariantId, i.ProductName, i.ProductCode, i.VariantValue, i.Quantity, i.UnitPrice,
                 Status = (int)i.Status,
                 StatusLabel = GetOrderItemStatusLabel(i.Status),
                 LineTotal = i.Quantity * i.UnitPrice
@@ -546,10 +741,33 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         var oldStatus = item.Status;
         var newStatus = request.Status;
 
+        var wasCancelled = oldStatus == ASK.Domain.Enums.OrderItemStatus.Cancelled;
+        var isNowCancelled = newStatus == ASK.Domain.Enums.OrderItemStatus.Cancelled;
+
         item.Status = newStatus;
         item.UpdatedAt = DateTime.UtcNow;
 
         var order = item.Order;
+
+        // Sipariş aktifse kalem iptal/geri alma işleminde stokları da güncelle
+        if (order.Status != OrderStatus.Cancelled && order.Status != OrderStatus.Returned && wasCancelled != isNowCancelled)
+        {
+            var delta = isNowCancelled ? item.Quantity : -item.Quantity;
+            if (item.ProductVariantId.HasValue)
+            {
+                var variant = await db.ProductVariants.FindAsync([item.ProductVariantId.Value], ct);
+                if (variant != null)
+                {
+                    variant.Stock = Math.Max(0, variant.Stock + delta);
+                }
+            }
+            var product = await db.Products.FindAsync([item.ProductId], ct);
+            if (product != null)
+            {
+                product.Stock = Math.Max(0, product.Stock + delta);
+            }
+        }
+
         var allItems = await db.OrderItems.Where(i => i.OrderId == order.Id).ToListAsync(ct);
 
         // Calculate total for active (Approved / Pending) items
@@ -561,9 +779,9 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         order.TotalAmount = newTotalAmount;
         order.UpdatedAt = DateTime.UtcNow;
 
-        if (order.Status != OrderStatus.Cancelled && order.User != null)
+        if (order.Status != OrderStatus.Cancelled && order.Status != OrderStatus.Returned && order.User != null)
         {
-            order.User.CurrentBalance += difference;
+            order.User.CurrentBalance -= difference;
         }
 
         await db.SaveChangesAsync(ct);
@@ -591,8 +809,8 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         var order = await db.Orders.Include(o => o.OrderItems).Include(o => o.User).FirstOrDefaultAsync(o => o.Id == id, ct);
         if (order is null) return NotFound(new { success = false, message = "Sipariş bulunamadı." });
 
-        // İptal edilmemiş bir sipariş siliniyorsa, bakiyeyi iade et ve stokları geri ekle
-        if (order.Status != OrderStatus.Cancelled)
+        // İptal veya iade edilmemiş bir sipariş siliniyorsa, bakiyeyi iade et ve stokları geri ekle
+        if (order.Status != OrderStatus.Cancelled && order.Status != OrderStatus.Returned)
         {
             if (order.User != null)
             {
@@ -600,6 +818,14 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
             }
             foreach (var item in order.OrderItems)
             {
+                if (item.ProductVariantId.HasValue)
+                {
+                    var variant = await db.ProductVariants.FindAsync([item.ProductVariantId.Value], ct);
+                    if (variant != null)
+                    {
+                        variant.Stock += item.Quantity;
+                    }
+                }
                 var product = await db.Products.FindAsync([item.ProductId], ct);
                 if (product != null)
                 {
@@ -631,7 +857,15 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
 
         var itemTotal = item.Quantity * item.UnitPrice;
 
-        // Ürün stoğunu geri iade et
+        // Ürün ve varyant stoğunu geri iade et
+        if (item.ProductVariantId.HasValue)
+        {
+            var variant = await db.ProductVariants.FindAsync([item.ProductVariantId.Value], ct);
+            if (variant != null)
+            {
+                variant.Stock += item.Quantity;
+            }
+        }
         var product = await db.Products.FindAsync([item.ProductId], ct);
         if (product != null)
         {
@@ -679,7 +913,6 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
         limit = Math.Clamp(limit, 1, 100);
         var query = db.Payments
             .Include(p => p.User)
-            .Where(p => p.Status == PaymentStatus.Completed) // Only show successful payments
             .AsQueryable();
 
         if (!isSuperAdmin)
@@ -777,11 +1010,13 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
     // Helpers
     // ═══════════════════════════════════════════════════════════
     private static string GetOrderStatusLabel(OrderStatus s) => s switch {
-        OrderStatus.Pending   => "Beklemede",
-        OrderStatus.Confirmed => "Onaylandı",
-        OrderStatus.Shipped   => "Kargoda",
-        OrderStatus.Delivered => "Teslim Edildi",
-        OrderStatus.Cancelled => "İptal Edildi",
+        OrderStatus.Pending         => "Beklemede",
+        OrderStatus.Confirmed       => "Onaylandı",
+        OrderStatus.Shipped         => "Kargoda",
+        OrderStatus.Delivered       => "Teslim Edildi",
+        OrderStatus.Cancelled       => "İptal Edildi",
+        OrderStatus.ReturnRequested => "İade Talebi",
+        OrderStatus.Returned        => "İade Edildi",
         _ => "Bilinmiyor"
     };
 
@@ -833,7 +1068,7 @@ public class AdminController(IMediator mediator, AppDbContext db, ICurrentUserSe
                 .CountAsync(o => o.User.SalesRepresentativeId == admin.Id, ct);
 
             var totalSales = await db.Orders
-                .Where(o => o.User.SalesRepresentativeId == admin.Id && o.Status != OrderStatus.Cancelled)
+                .Where(o => o.User.SalesRepresentativeId == admin.Id && o.Status != OrderStatus.Cancelled && o.Status != OrderStatus.Returned)
                 .SumAsync(o => o.TotalAmount, ct);
 
             var totalPayments = await db.Payments
@@ -900,3 +1135,19 @@ public record BulkUpdateProductsDto(
 );
 
 public record UpdateOrderItemStatusRequest(ASK.Domain.Enums.OrderItemStatus Status);
+
+public record AdminProductVariantDto(
+    string Code,
+    string? IntegrationCode,
+    string? Barcode,
+    string VariantName,
+    string VariantValue,
+    decimal Price,
+    decimal DiscountedPrice,
+    decimal Discount,
+    decimal TaxRate,
+    int Stock,
+    string Currency,
+    int DisplayOrder = 0,
+    int Status = 1
+);

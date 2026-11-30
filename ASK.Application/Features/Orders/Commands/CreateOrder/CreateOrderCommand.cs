@@ -2,6 +2,7 @@ using ASK.Application.Common.Exceptions;
 using ASK.Application.Common.Interfaces;
 using ASK.Application.DTOs.Order;
 using ASK.Application.Features.Orders.Queries.GetOrders;
+using ASK.Application.Features.Products.Queries.GetProducts;
 using ASK.Domain.Entities;
 using ASK.Domain.Interfaces;
 using FluentValidation;
@@ -13,7 +14,10 @@ namespace ASK.Application.Features.Orders.Commands.CreateOrder;
 
 public record CreateOrderCommand(int UserId, string ShippingAddress, string? Notes) : IRequest<OrderDto>;
 
-public class CreateOrderCommandHandler(IUnitOfWork unitOfWork, IEmailService emailService)
+public class CreateOrderCommandHandler(
+    IUnitOfWork unitOfWork,
+    IEmailService emailService,
+    IExchangeRateService exchangeRateService)
     : IRequestHandler<CreateOrderCommand, OrderDto>
 {
     public async Task<OrderDto> Handle(CreateOrderCommand request, CancellationToken cancellationToken)
@@ -34,8 +38,22 @@ public class CreateOrderCommandHandler(IUnitOfWork unitOfWork, IEmailService ema
             if (product.Status != 1)
                 throw new AppValidationException($"'{product.Name}' ürünü aktif değil.");
 
-            if (product.Stock < cartItem.Quantity)
-                throw new AppValidationException($"'{product.Name}' için yeterli stok yok. Mevcut: {product.Stock}");
+            if (cartItem.ProductVariant != null)
+            {
+                if (cartItem.ProductVariant.Status != 1)
+                    throw new AppValidationException($"'{product.Name} ({cartItem.ProductVariant.VariantValue})' varyantı aktif değil.");
+
+                if (cartItem.ProductVariant.Stock < cartItem.Quantity)
+                    throw new AppValidationException($"'{product.Name} - {cartItem.ProductVariant.VariantValue}' için yeterli stok yok. Mevcut: {cartItem.ProductVariant.Stock}");
+            }
+            else
+            {
+                if (product.HasVariants || product.Variants.Any(v => v.Status == 1))
+                    throw new AppValidationException($"'{product.Name}' için geçerli bir ölçü/varyant seçilmelidir.");
+
+                if (product.Stock < cartItem.Quantity)
+                    throw new AppValidationException($"'{product.Name}' için yeterli stok yok. Mevcut: {product.Stock}");
+            }
         }
 
         var orderNumber = await unitOfWork.Orders.GenerateOrderNumberAsync(cancellationToken);
@@ -57,38 +75,68 @@ public class CreateOrderCommandHandler(IUnitOfWork unitOfWork, IEmailService ema
 
         var globalDiscountRate = user.GlobalDiscountRate;
 
+        // Anlık USD/TRY kurunu çek (sepet tutarıyla birebir uyumlu TL + KDV hesaplaması)
+        var exchangeRateInfo = await exchangeRateService.GetUsdToTryAsync(cancellationToken);
+        var usdTryRate = exchangeRateInfo.Rate;
+
         decimal total = 0;
 
         foreach (var cartItem in cart.CartItems)
         {
             var product = await unitOfWork.Products.GetByIdAsync(cartItem.ProductId, cancellationToken)!;
-            var unitPrice = product!.DiscountedPrice;
-            if (unitPrice <= 0 || unitPrice > product.Price)
+            var isVariant = cartItem.ProductVariant != null;
+
+            var basePrice = isVariant ? cartItem.ProductVariant!.Price : product!.Price;
+            var unitPrice = isVariant ? cartItem.ProductVariant!.DiscountedPrice : product!.DiscountedPrice;
+            var taxRate = isVariant ? cartItem.ProductVariant!.TaxRate : product!.TaxRate;
+            if (taxRate <= 0) taxRate = 20;
+            var currency = isVariant ? cartItem.ProductVariant!.Currency : product!.Currency;
+
+            if (unitPrice <= 0 || unitPrice > basePrice)
             {
-                unitPrice = product.Price;
+                unitPrice = basePrice;
             }
 
-            if (globalDiscountRate > 0)
+            var effectiveDiscountRate = GetProductsQueryHandler.ResolveDiscountRate(
+                product, globalDiscountRate, user.CategoryDiscounts);
+
+            if (effectiveDiscountRate > 0)
             {
-                unitPrice = unitPrice * (1 - globalDiscountRate / 100);
+                unitPrice = unitPrice * (1 - effectiveDiscountRate / 100);
             }
+
+            // Ürün KDV oranını ekle ve USD ise anlık dolar kuruyla çarpıp TL'ye çevir
+            var fxMultiplier = string.Equals(currency, "TRY", StringComparison.OrdinalIgnoreCase)
+                ? 1m
+                : usdTryRate;
+            var unitPriceTryInclVat = Math.Round(unitPrice * (1m + taxRate / 100m) * fxMultiplier, 2, MidpointRounding.AwayFromZero);
+
+            var productCode = isVariant ? cartItem.ProductVariant!.Code : product!.Code;
+            var variantVal = isVariant ? cartItem.ProductVariant!.VariantValue : null;
 
             order.OrderItems.Add(new OrderItem
             {
                 ProductId = cartItem.ProductId,
-                ProductName = product.Name,
+                ProductVariantId = cartItem.ProductVariantId,
+                ProductName = product!.Name,
+                ProductCode = productCode,
+                VariantValue = variantVal,
                 Quantity = cartItem.Quantity,
-                UnitPrice = unitPrice
+                UnitPrice = unitPriceTryInclVat
             });
 
             // Stok düş
-            product.Stock -= cartItem.Quantity;
+            if (isVariant)
+            {
+                cartItem.ProductVariant!.Stock -= cartItem.Quantity;
+            }
+            product!.Stock = Math.Max(0, product.Stock - cartItem.Quantity);
             unitOfWork.Products.Update(product);
 
-            total += unitPrice * cartItem.Quantity;
+            total += unitPriceTryInclVat * cartItem.Quantity;
         }
 
-        order.TotalAmount = total;
+        order.TotalAmount = Math.Round(total, 2, MidpointRounding.AwayFromZero);
 
         await unitOfWork.Orders.AddAsync(order, cancellationToken);
 
@@ -116,13 +164,23 @@ public class CreateOrderCommandHandler(IUnitOfWork unitOfWork, IEmailService ema
                 {
                     var customerName = $"{user.FirstName} {user.LastName}";
                     var companyName = user.Company ?? "Belirtilmemiş";
-                    var orderItemsHtml = string.Join("", order.OrderItems.Select(item => $@"
+                    var orderItemsHtml = string.Join("", order.OrderItems.Select(item =>
+                    {
+                        var variantMeta = new List<string>();
+                        if (!string.IsNullOrWhiteSpace(item.ProductCode)) variantMeta.Add($"Kod: {item.ProductCode}");
+                        if (!string.IsNullOrWhiteSpace(item.VariantValue)) variantMeta.Add($"Ölçü: {item.VariantValue}");
+                        var metaHtml = variantMeta.Count > 0
+                            ? $"<div style='font-size: 11px; color: #64748b; margin-top: 2px;'>{string.Join(" • ", variantMeta)}</div>"
+                            : "";
+
+                        return $@"
                         <tr>
-                            <td style='padding: 10px; border-bottom: 1px solid #e2e8f0;'>{item.ProductName}</td>
+                            <td style='padding: 10px; border-bottom: 1px solid #e2e8f0;'><strong>{item.ProductName}</strong>{metaHtml}</td>
                             <td style='padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: center;'>{item.Quantity}</td>
                             <td style='padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: right;'>₺{item.UnitPrice:N2}</td>
                             <td style='padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: bold;'>₺{(item.Quantity * item.UnitPrice):N2}</td>
-                        </tr>"));
+                        </tr>";
+                    }));
 
                     var emailBody = $@"
 <!DOCTYPE html>

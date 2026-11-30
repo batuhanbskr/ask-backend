@@ -53,7 +53,6 @@ public class CreateProductCommandHandler(IUnitOfWork unitOfWork)
             Code = dto.Code,
             IntegrationCode = dto.IntegrationCode,
             Barcode = dto.Barcode,
-            SupplierProductId = dto.SupplierProductId,
             ShortDescription = dto.ShortDescription,
             Description = dto.Description,
             ImageUrl = dto.ImageUrl,
@@ -71,7 +70,6 @@ public class CreateProductCommandHandler(IUnitOfWork unitOfWork)
             IsDealOfTheDay = dto.IsDealOfTheDay,
             CategoryId = dto.CategoryId,
             BrandId = dto.BrandId,
-            SupplierLink = dto.SupplierLink,
             Status = 1
         };
 

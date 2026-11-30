@@ -11,6 +11,8 @@ public class OrderRepository(AppDbContext context) : Repository<Order>(context),
         await DbSet
             .Include(o => o.OrderItems)
                 .ThenInclude(oi => oi.Product)
+            .Include(o => o.OrderItems)
+                .ThenInclude(oi => oi.ProductVariant)
             .FirstOrDefaultAsync(o => o.Id == id, cancellationToken);
 
     public async Task<IReadOnlyList<Order>> GetByUserIdAsync(int userId, CancellationToken cancellationToken = default) =>
@@ -34,9 +36,14 @@ public class CartRepository(AppDbContext context) : Repository<Cart>(context), I
 {
     public async Task<Cart?> GetByUserIdWithItemsAsync(int userId, CancellationToken cancellationToken = default) =>
         await DbSet
+            .AsSplitQuery()
             .Include(c => c.User)
+                .ThenInclude(u => u.CategoryDiscounts)
             .Include(c => c.CartItems)
                 .ThenInclude(ci => ci.Product)
+                    .ThenInclude(p => p.Category)
+            .Include(c => c.CartItems)
+                .ThenInclude(ci => ci.ProductVariant)
             .FirstOrDefaultAsync(c => c.UserId == userId, cancellationToken);
 }
 

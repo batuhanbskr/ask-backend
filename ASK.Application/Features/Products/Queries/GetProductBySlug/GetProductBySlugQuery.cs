@@ -18,16 +18,19 @@ public class GetProductBySlugQueryHandler(IUnitOfWork unitOfWork, ICurrentUserSe
         var product = await unitOfWork.Products.GetBySlugAsync(request.Slug, cancellationToken)
             ?? throw new NotFoundException(nameof(Product), request.Slug);
 
-        decimal discountRate = 0;
+        decimal globalDiscountRate = 0;
+        IEnumerable<UserCategoryDiscount>? categoryDiscounts = null;
         if (currentUser.IsAuthenticated && currentUser.UserId.HasValue)
         {
             var user = await unitOfWork.Users.GetByIdAsync(currentUser.UserId.Value, cancellationToken);
             if (user != null)
             {
-                discountRate = user.GlobalDiscountRate;
+                globalDiscountRate = user.GlobalDiscountRate;
+                categoryDiscounts = user.CategoryDiscounts;
             }
         }
 
-        return GetProductsQueryHandler.MapToDto(product, discountRate);
+        var rate = GetProductsQueryHandler.ResolveDiscountRate(product, globalDiscountRate, categoryDiscounts);
+        return GetProductsQueryHandler.MapToDto(product, rate);
     }
 }

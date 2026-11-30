@@ -63,12 +63,19 @@ public class OrderItemConfiguration : IEntityTypeConfiguration<OrderItem>
     {
         builder.HasKey(oi => oi.Id);
         builder.Property(oi => oi.ProductName).IsRequired().HasMaxLength(500);
+        builder.Property(oi => oi.ProductCode).HasMaxLength(100);
+        builder.Property(oi => oi.VariantValue).HasMaxLength(200);
         builder.Property(oi => oi.UnitPrice).HasPrecision(18, 4);
 
         builder.HasOne(oi => oi.Product)
             .WithMany(p => p.OrderItems)
             .HasForeignKey(oi => oi.ProductId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(oi => oi.ProductVariant)
+            .WithMany(v => v.OrderItems)
+            .HasForeignKey(oi => oi.ProductVariantId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -95,6 +102,11 @@ public class CartItemConfiguration : IEntityTypeConfiguration<CartItem>
         builder.HasOne(ci => ci.Product)
             .WithMany(p => p.CartItems)
             .HasForeignKey(ci => ci.ProductId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasOne(ci => ci.ProductVariant)
+            .WithMany(v => v.CartItems)
+            .HasForeignKey(ci => ci.ProductVariantId)
             .OnDelete(DeleteBehavior.Cascade);
     }
 }

@@ -15,16 +15,19 @@ public class GetLowStockProductsQueryHandler(IUnitOfWork unitOfWork, ICurrentUse
     {
         var products = await unitOfWork.Products.GetLowStockAsync(request.MaxStock, cancellationToken);
 
-        decimal discountRate = 0;
+        decimal globalDiscountRate = 0;
+        IEnumerable<ASK.Domain.Entities.UserCategoryDiscount>? categoryDiscounts = null;
         if (currentUser.IsAuthenticated && currentUser.UserId.HasValue)
         {
             var user = await unitOfWork.Users.GetByIdAsync(currentUser.UserId.Value, cancellationToken);
             if (user != null)
             {
-                discountRate = user.GlobalDiscountRate;
+                globalDiscountRate = user.GlobalDiscountRate;
+                categoryDiscounts = user.CategoryDiscounts;
             }
         }
 
-        return products.Select(p => GetProductsQueryHandler.MapToDto(p, discountRate)).ToList();
+        return products.Select(p => GetProductsQueryHandler.MapToDto(
+            p, GetProductsQueryHandler.ResolveDiscountRate(p, globalDiscountRate, categoryDiscounts))).ToList();
     }
 }

@@ -28,6 +28,11 @@ public class UpdateOrderStatusCommandHandler(IUnitOfWork unitOfWork)
         {
             foreach (var item in order.OrderItems)
             {
+                if (item.ProductVariant is not null)
+                {
+                    item.ProductVariant.Stock += item.Quantity;
+                }
+
                 var product = await unitOfWork.Products.GetByIdAsync(item.ProductId, cancellationToken);
                 if (product is not null)
                 {
@@ -47,6 +52,11 @@ public class UpdateOrderStatusCommandHandler(IUnitOfWork unitOfWork)
         {
             foreach (var item in order.OrderItems)
             {
+                if (item.ProductVariant is not null)
+                {
+                    item.ProductVariant.Stock = Math.Max(0, item.ProductVariant.Stock - item.Quantity);
+                }
+
                 var product = await unitOfWork.Products.GetByIdAsync(item.ProductId, cancellationToken);
                 if (product is not null)
                 {

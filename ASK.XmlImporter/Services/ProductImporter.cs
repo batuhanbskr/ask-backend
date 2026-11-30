@@ -84,13 +84,11 @@ public class ProductImporter(AppDbContext db, int batchSize = 100) : IProductImp
         int categoryId,
         bool keepSlug)
     {
-        product.SupplierProductId = node.UrunId;
         product.Name              = Trim(node.Baslik) ?? "İsimsiz Ürün";
         product.Code              = Trim(node.UrunKodu)!;
         product.IntegrationCode   = Trim(node.EntegrasyonKodu);
         product.Barcode           = Trim(node.Barkod);
         product.ImageUrl          = Trim(node.Resim1);
-        product.SupplierLink      = Trim(node.Link);
         product.Stock             = ParseInt(node.Stok);
         product.Price             = ParseDecimal(node.Fiyat);
         product.DiscountedPrice   = ParseDecimal(node.IndirimliiFiyat);

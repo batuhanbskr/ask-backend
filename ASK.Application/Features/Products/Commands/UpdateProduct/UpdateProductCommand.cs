@@ -64,7 +64,6 @@ public class UpdateProductCommandHandler(IUnitOfWork unitOfWork)
         product.Status = dto.Status;
         product.CategoryId = dto.CategoryId;
         product.BrandId = dto.BrandId;
-        product.SupplierLink = dto.SupplierLink;
         product.UpdatedAt = DateTime.UtcNow;
 
         unitOfWork.Products.Update(product);

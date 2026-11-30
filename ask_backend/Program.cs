@@ -165,31 +165,63 @@ app.MapControllers();
 // ────────────────────────────────────────────────────
 using var scope = app.Services.CreateScope();
 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-try
+var schemaStatements = new[]
 {
-    await db.Database.ExecuteSqlRawAsync(@"
-        CREATE TABLE IF NOT EXISTS `UserCategoryDiscounts` (
-            `Id` INT NOT NULL AUTO_INCREMENT,
-            `UserId` INT NOT NULL,
-            `CategoryId` INT NOT NULL,
-            `DiscountRate` DECIMAL(18,2) NOT NULL DEFAULT 0.00,
-            `CreatedAt` DATETIME(6) NOT NULL,
-            `UpdatedAt` DATETIME(6) NOT NULL,
-            PRIMARY KEY (`Id`),
-            KEY `IX_UserCategoryDiscounts_UserId` (`UserId`),
-            KEY `IX_UserCategoryDiscounts_CategoryId` (`CategoryId`),
-            CONSTRAINT `FK_UserCategoryDiscounts_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE CASCADE,
-            CONSTRAINT `FK_UserCategoryDiscounts_Categories_CategoryId` FOREIGN KEY (`CategoryId`) REFERENCES `Categories` (`Id`) ON DELETE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    ");
+    @"CREATE TABLE IF NOT EXISTS `UserCategoryDiscounts` (
+        `Id` INT NOT NULL AUTO_INCREMENT,
+        `UserId` INT NOT NULL,
+        `CategoryId` INT NOT NULL,
+        `DiscountRate` DECIMAL(18,2) NOT NULL DEFAULT 0.00,
+        `CreatedAt` DATETIME(6) NOT NULL,
+        `UpdatedAt` DATETIME(6) NOT NULL,
+        PRIMARY KEY (`Id`),
+        KEY `IX_UserCategoryDiscounts_UserId` (`UserId`),
+        KEY `IX_UserCategoryDiscounts_CategoryId` (`CategoryId`),
+        CONSTRAINT `FK_UserCategoryDiscounts_Users_UserId` FOREIGN KEY (`UserId`) REFERENCES `Users` (`Id`) ON DELETE CASCADE,
+        CONSTRAINT `FK_UserCategoryDiscounts_Categories_CategoryId` FOREIGN KEY (`CategoryId`) REFERENCES `Categories` (`Id`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+    @"CREATE TABLE IF NOT EXISTS `ProductVariants` (
+        `Id` INT NOT NULL AUTO_INCREMENT,
+        `ProductId` INT NOT NULL,
+        `Code` VARCHAR(100) NOT NULL,
+        `IntegrationCode` VARCHAR(200) NULL,
+        `Barcode` VARCHAR(100) NULL,
+        `VariantName` VARCHAR(100) NOT NULL,
+        `VariantValue` VARCHAR(200) NOT NULL,
+        `Price` DECIMAL(18,4) NOT NULL,
+        `DiscountedPrice` DECIMAL(18,4) NOT NULL,
+        `Discount` DECIMAL(5,2) NOT NULL DEFAULT 0,
+        `TaxRate` DECIMAL(5,2) NOT NULL DEFAULT 20,
+        `Stock` INT NOT NULL DEFAULT 100,
+        `Currency` VARCHAR(10) NOT NULL DEFAULT 'USD',
+        `DisplayOrder` INT NOT NULL DEFAULT 0,
+        `Status` INT NOT NULL DEFAULT 1,
+        `CreatedAt` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+        `UpdatedAt` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+        PRIMARY KEY (`Id`),
+        KEY `IX_ProductVariants_ProductId` (`ProductId`),
+        KEY `IX_ProductVariants_Code` (`Code`),
+        KEY `IX_ProductVariants_Status` (`Status`),
+        CONSTRAINT `FK_ProductVariants_Products_ProductId` FOREIGN KEY (`ProductId`) REFERENCES `Products` (`Id`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;",
+    "ALTER TABLE `Products` ADD COLUMN `HasVariants` TINYINT(1) NOT NULL DEFAULT 0;",
+    "ALTER TABLE `CartItems` ADD COLUMN `ProductVariantId` INT NULL;",
+    "ALTER TABLE `OrderItems` ADD COLUMN `Status` INT NOT NULL DEFAULT 1;",
+    "ALTER TABLE `OrderItems` ADD COLUMN `ProductVariantId` INT NULL;",
+    "ALTER TABLE `OrderItems` ADD COLUMN `ProductCode` VARCHAR(100) NULL;",
+    "ALTER TABLE `OrderItems` ADD COLUMN `VariantValue` VARCHAR(200) NULL;"
+};
 
-    await db.Database.ExecuteSqlRawAsync(@"
-        ALTER TABLE `OrderItems` ADD COLUMN `Status` INT NOT NULL DEFAULT 1;
-    ");
-}
-catch (Exception ex)
+foreach (var sql in schemaStatements)
 {
-    Console.WriteLine($"DB Auto Schema Check: {ex.Message}");
+    try
+    {
+        await db.Database.ExecuteSqlRawAsync(sql);
+    }
+    catch
+    {
+        // Column or table already exists
+    }
 }
 
 if (app.Environment.IsDevelopment())

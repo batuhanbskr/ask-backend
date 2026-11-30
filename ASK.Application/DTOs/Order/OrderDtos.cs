@@ -5,7 +5,10 @@ namespace ASK.Application.DTOs.Order;
 public record OrderItemDto(
     int Id,
     int ProductId,
+    int? ProductVariantId,
     string ProductName,
+    string? ProductCode,
+    string? VariantValue,
     int Quantity,
     decimal UnitPrice,
     decimal LineTotal

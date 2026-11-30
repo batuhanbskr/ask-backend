@@ -15,11 +15,9 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(p => p.Code).IsRequired().HasMaxLength(100);
         builder.Property(p => p.IntegrationCode).HasMaxLength(200);
         builder.Property(p => p.Barcode).HasMaxLength(100);
-        builder.Property(p => p.SupplierProductId).HasMaxLength(50);
         builder.Property(p => p.ShortDescription).IsRequired().HasMaxLength(1000);
         builder.Property(p => p.Description).IsRequired().HasColumnType("TEXT");
         builder.Property(p => p.ImageUrl).HasMaxLength(1000);
-        builder.Property(p => p.SupplierLink).HasMaxLength(1000);
         builder.Property(p => p.FeaturesJson).IsRequired().HasColumnType("JSON");
         builder.Property(p => p.SpecificationsJson).IsRequired().HasColumnType("JSON");
         builder.Property(p => p.Price).HasPrecision(18, 4);
@@ -31,9 +29,9 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
 
         // Slug benzersiz index
         builder.HasIndex(p => p.Slug).IsUnique();
-        // Tedarikçi kodu arama için index
         builder.HasIndex(p => p.Code);
         builder.HasIndex(p => p.Status);
+        builder.HasIndex(p => p.HasVariants);
 
         builder.HasOne(p => p.Category)
             .WithMany(c => c.Products)
@@ -44,5 +42,10 @@ public class ProductConfiguration : IEntityTypeConfiguration<Product>
             .WithMany(b => b.Products)
             .HasForeignKey(p => p.BrandId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasMany(p => p.Variants)
+            .WithOne(v => v.Product)
+            .HasForeignKey(v => v.ProductId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 }

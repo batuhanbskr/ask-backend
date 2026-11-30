@@ -1,5 +1,24 @@
 namespace ASK.Application.DTOs.Product;
 
+/// <summary>Alt varyant (ölçü / boyut) DTO'su.</summary>
+public record ProductVariantDto(
+    int Id,
+    int ProductId,
+    string Code,
+    string? IntegrationCode,
+    string? Barcode,
+    string VariantName,
+    string VariantValue,
+    int Stock,
+    decimal Price,
+    decimal DiscountedPrice,
+    decimal Discount,
+    decimal TaxRate,
+    string Currency,
+    int Status,
+    int DisplayOrder
+);
+
 /// <summary>Ürün okuma DTO'su. Frontend Product interface ile uyumlu.</summary>
 public record ProductDto(
     int Id,
@@ -26,7 +45,9 @@ public record ProductDto(
     int CategoryId,
     string CategoryName,
     int BrandId,
-    string BrandName
+    string BrandName,
+    bool HasVariants = false,
+    List<ProductVariantDto>? Variants = null
 );
 
 public record CreateProductDto(
@@ -35,7 +56,6 @@ public record CreateProductDto(
     string Code,
     string? IntegrationCode,
     string? Barcode,
-    string? SupplierProductId,
     string ShortDescription,
     string Description,
     string? ImageUrl,
@@ -52,8 +72,7 @@ public record CreateProductDto(
     bool IsFeatured,
     bool IsDealOfTheDay,
     int CategoryId,
-    int BrandId,
-    string? SupplierLink
+    int BrandId
 );
 
 public record UpdateProductDto(
@@ -79,8 +98,7 @@ public record UpdateProductDto(
     bool IsDealOfTheDay,
     int Status = 1,
     int CategoryId = 0,
-    int BrandId = 0,
-    string? SupplierLink = null
+    int BrandId = 0
 );
 
 public record ProductFilterDto(

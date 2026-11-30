@@ -1,33 +1,30 @@
 namespace ASK.Domain.Entities;
 
 /// <summary>
-/// Ürün entity'si.
-/// Tedarikçi XML yapısına (urun_id, entegrasyon_kodu, barkod vb.) tam uyumludur.
+/// Katalog Ana Ürün Entity'si.
+/// Sitede listelenen 421 ana/tekil ürünü temsil eder.
 /// </summary>
 public class Product : BaseEntity
 {
-    /// <summary>Tedarikçi tarafındaki ürün numarası (urun_id: 170604).</summary>
-    public string? SupplierProductId { get; set; }
-
     public string Name { get; set; } = string.Empty;
 
     /// <summary>URL dostu benzersiz tanımlayıcı (SEO amaçlı).</summary>
     public string Slug { get; set; } = string.Empty;
+
+    /// <summary>Ürün / Model / Seri Kodu (örn: RAA, RAL, DW7GK01).</summary>
+    public string Code { get; set; } = string.Empty;
+
+    /// <summary>Entegrasyon kodu.</summary>
+    public string? IntegrationCode { get; set; }
+
+    /// <summary>Barkod numarası.</summary>
+    public string? Barcode { get; set; }
 
     /// <summary>Kısa ürün açıklaması, listing sayfalarında gösterilir.</summary>
     public string ShortDescription { get; set; } = string.Empty;
 
     /// <summary>Uzun HTML/Markdown ürün açıklaması, detay sayfasında gösterilir.</summary>
     public string Description { get; set; } = string.Empty;
-
-    /// <summary>Ürün kodu (örn: DW7GK01).</summary>
-    public string Code { get; set; } = string.Empty;
-
-    /// <summary>Entegrasyon kodu (örn: 00000-DW7GK01).</summary>
-    public string? IntegrationCode { get; set; }
-
-    /// <summary>Barkod numarası.</summary>
-    public string? Barcode { get; set; }
 
     /// <summary>Ana ürün görseli URL'i.</summary>
     public string? ImageUrl { get; set; }
@@ -44,10 +41,13 @@ public class Product : BaseEntity
     /// </summary>
     public string SpecificationsJson { get; set; } = "{}";
 
-    /// <summary>Stok adedi.</summary>
+    /// <summary>Ürünün alt varyantları (ölçüleri) var mı?</summary>
+    public bool HasVariants { get; set; }
+
+    /// <summary>Toplam stok (varyantlıysa varyantların toplamı, tekilse tekil stok).</summary>
     public int Stock { get; set; }
 
-    /// <summary>Normal satış fiyatı.</summary>
+    /// <summary>KDV'siz baz birim fiyat (varyantlı üründe minimum fiyat).</summary>
     public decimal Price { get; set; }
 
     /// <summary>İndirimli fiyat. İndirim yoksa Price ile aynı değer taşır.</summary>
@@ -57,13 +57,13 @@ public class Product : BaseEntity
     public decimal Discount { get; set; }
 
     /// <summary>KDV oranı (örn: 20.00).</summary>
-    public decimal TaxRate { get; set; }
+    public decimal TaxRate { get; set; } = 20;
 
     /// <summary>Desi (kargo hacim ağırlığı).</summary>
     public decimal Desi { get; set; }
 
     /// <summary>Para birimi (USD, TRY, EUR).</summary>
-    public string Currency { get; set; } = "TRY";
+    public string Currency { get; set; } = "USD";
 
     /// <summary>Aktif/Pasif durumu. 1=Aktif, 0=Pasif.</summary>
     public int Status { get; set; } = 1;
@@ -77,9 +77,6 @@ public class Product : BaseEntity
     /// <summary>Günün Fırsatı ürün bayrağı.</summary>
     public bool IsDealOfTheDay { get; set; }
 
-    /// <summary>Tedarikçi ürün linki.</summary>
-    public string? SupplierLink { get; set; }
-
     // --- Foreign Keys ---
     public int CategoryId { get; set; }
     public int BrandId { get; set; }
@@ -87,6 +84,7 @@ public class Product : BaseEntity
     // --- Navigation Properties ---
     public Category Category { get; set; } = null!;
     public Brand Brand { get; set; } = null!;
+    public ICollection<ProductVariant> Variants { get; set; } = [];
     public ICollection<OrderItem> OrderItems { get; set; } = [];
     public ICollection<CartItem> CartItems { get; set; } = [];
 }

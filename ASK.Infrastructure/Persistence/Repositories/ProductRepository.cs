@@ -11,6 +11,7 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         await DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .FirstOrDefaultAsync(p => p.Slug == slug && p.Status == 1, cancellationToken);
 
     public async Task<(IReadOnlyList<Product> Items, int Total)> GetPagedAsync(
@@ -20,6 +21,7 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         var query = DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .AsNoTracking();
 
         if (activeOnly)
@@ -62,16 +64,17 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
             query = query.Where(p => p.IsDealOfTheDay == isDealOfTheDay.Value);
 
         if (inStockOnly.HasValue && inStockOnly.Value)
-            query = query.Where(p => p.Stock > 0);
+            query = query.Where(p => p.Stock > 0 || p.Variants.Any(v => v.Stock > 0));
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = search.ToLower();
+            var q = search.Trim().ToLowerInvariant();
             query = query.Where(p =>
                 p.Name.ToLower().Contains(q) ||
                 p.Code.ToLower().Contains(q) ||
-                (p.Barcode != null && p.Barcode.Contains(q)) ||
-                (p.Category != null && p.Category.Name.ToLower().Contains(q)));
+                (p.Barcode != null && p.Barcode.ToLower().Contains(q)) ||
+                (p.Category != null && p.Category.Name.ToLower().Contains(q)) ||
+                p.Variants.Any(v => v.Code.ToLower().Contains(q) || (v.VariantValue != null && v.VariantValue.ToLower().Contains(q))));
         }
 
         var total = await query.CountAsync(cancellationToken);
@@ -88,6 +91,7 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         await DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .Where(p => p.IsFeatured && p.Status == 1)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -96,6 +100,7 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         await DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .Where(p => p.IsNew && p.Status == 1)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
@@ -104,6 +109,7 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         await DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .Where(p => p.Status == 1 && p.Stock > 0 && p.Stock <= maxStock)
             .OrderBy(p => p.Stock)
             .AsNoTracking()
@@ -119,5 +125,6 @@ public class ProductRepository(AppDbContext context) : Repository<Product>(conte
         await DbSet
             .Include(p => p.Category)
             .Include(p => p.Brand)
+            .Include(p => p.Variants.OrderBy(v => v.DisplayOrder))
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
 }

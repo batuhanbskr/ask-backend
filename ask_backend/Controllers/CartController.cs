@@ -28,7 +28,7 @@ public class CartController(IMediator mediator, ICurrentUserService currentUser)
     [HttpPost("items")]
     public async Task<IActionResult> AddItem([FromBody] AddToCartDto dto, CancellationToken cancellationToken)
     {
-        var result = await mediator.Send(new AddToCartCommand(UserId, dto.ProductId, dto.Quantity), cancellationToken);
+        var result = await mediator.Send(new AddToCartCommand(UserId, dto.ProductId, dto.ProductVariantId, dto.Quantity), cancellationToken);
         return Ok(new { success = true, data = result });
     }
 

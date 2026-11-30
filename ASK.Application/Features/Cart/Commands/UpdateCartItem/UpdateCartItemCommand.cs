@@ -4,6 +4,7 @@ using ASK.Application.Features.Cart.Queries.GetCart;
 using ASK.Domain.Entities;
 using ASK.Domain.Interfaces;
 using MediatR;
+using AppValidationException = ASK.Application.Common.Exceptions.ValidationException;
 
 namespace ASK.Application.Features.Cart.Commands.UpdateCartItem;
 
@@ -26,6 +27,13 @@ public class UpdateCartItemCommandHandler(IUnitOfWork unitOfWork)
         }
         else
         {
+            var availableStock = item.ProductVariant is not null
+                ? item.ProductVariant.Stock
+                : (item.Product?.Stock ?? 0);
+
+            if (request.Quantity > availableStock)
+                throw new AppValidationException($"Yeterli stok yok. Mevcut stok: {availableStock}");
+
             item.Quantity = request.Quantity;
             item.UpdatedAt = DateTime.UtcNow;
         }

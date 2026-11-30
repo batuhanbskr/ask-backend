@@ -25,7 +25,7 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(options =>
             options.UseMySql(
                 connectionString,
-                ServerVersion.AutoDetect(connectionString),
+                new MySqlServerVersion(new Version(8, 0, 35)),
                 mysqlOptions => mysqlOptions.EnableRetryOnFailure(3)));
 
         // Unit of Work ve Repository'ler
@@ -38,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<ICurrentUserService, CurrentUserService>();
         services.AddScoped<IEmailService, EmailService>();
         services.AddScoped<ITamiPaymentService, TamiPaymentService>();
+        services.AddSingleton<IExchangeRateService, ExchangeRateService>();
 
         // JWT ayarları
         services.Configure<JwtSettings>(configuration.GetSection("Jwt"));

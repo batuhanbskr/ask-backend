@@ -24,7 +24,7 @@ public class GetOrdersQueryHandler(IUnitOfWork unitOfWork)
         GetStatusLabel(o.Status),
         o.TotalAmount, o.ShippingAddress, o.Notes, o.CreatedAt,
         o.OrderItems.Select(i => new OrderItemDto(
-            i.Id, i.ProductId, i.ProductName, i.Quantity, i.UnitPrice, i.Quantity * i.UnitPrice
+            i.Id, i.ProductId, i.ProductVariantId, i.ProductName, i.ProductCode, i.VariantValue, i.Quantity, i.UnitPrice, i.Quantity * i.UnitPrice
         )).ToList()
     );
 
@@ -35,6 +35,8 @@ public class GetOrdersQueryHandler(IUnitOfWork unitOfWork)
         Domain.Enums.OrderStatus.Shipped => "Kargoda",
         Domain.Enums.OrderStatus.Delivered => "Teslim Edildi",
         Domain.Enums.OrderStatus.Cancelled => "İptal Edildi",
+        Domain.Enums.OrderStatus.ReturnRequested => "İade Talebi",
+        Domain.Enums.OrderStatus.Returned => "İade Edildi",
         _ => "Bilinmiyor"
     };
 }
